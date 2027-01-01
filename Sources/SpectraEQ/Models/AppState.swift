@@ -670,16 +670,18 @@ final class AppState: ObservableObject {
 
     private func updateMetering() {
         let shouldMeter = isWindowVisible && engineState.isRunning
-        guard shouldMeter != isMetering else { return }
         guard shouldMeter else {
             meterTimer?.invalidate()
             meterTimer = nil
             return
         }
+        let rate = min(max(settings.meteringFramesPerSecond, 1), 60)
+        let interval = 1.0 / (powerEfficientMode ? min(rate, 5) : rate)
+        if meterTimer?.timeInterval == interval { return }
+        meterTimer?.invalidate()
         // Clear the engine's held peaks and the display so nothing from while hidden survives.
         _ = engine.eq.takeLevels()
         meter.levels = LevelSnapshot()
-        let interval = 1.0 / (powerEfficientMode ? min(settings.meteringFramesPerSecond, 5) : settings.meteringFramesPerSecond)
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let snapshot = self.engine.eq.takeLevels() else { return }
@@ -715,25 +717,22 @@ final class AppState: ObservableObject {
     private func startPowerMonitoring() {
         // Poll the power source every few seconds; IOKit power source change notifications
         // require a run loop source we'd rather not add to the main queue.
-        Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true, block: { [weak self] _ in
-            self?.updatePowerSource()
-        }).tolerance = 1.0
-        updatePowerSource()
-
-        // Low Power Mode can be toggled at any time by the user; poll it on the same timer
-        // rather than relying on a notification that may not be available in the CLT SDK.
         powerSourceTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true, block: { [weak self] _ in
-            self?.lowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+            MainActor.assumeIsolated {
+                self?.updatePowerSource()
+            }
         })
         powerSourceTimer?.tolerance = 1.0
+        updatePowerSource()
+        spectrum.update(configuration: AppState.analyzerConfiguration(from: settings),
+                        powerEfficient: powerEfficientMode)
     }
 
     private func updatePowerSource() {
-        guard let snapshot = IOPSCopyPowerSourcesInfo().takeRetainedValue() as? [String: Any] else { return }
-        // Top-level keys are power source names (e.g. "AC Power", "Battery Power"); each maps to a
-        // property dictionary. A source is on AC when its IOPSACPowerValue is true.
-        let isOnACPower = snapshot.values.compactMap { $0 as? [String: Any] }.contains { ($0["IOPSACPowerValue"] as? Bool) == true }
-        let newValue = !isOnACPower
+        let wasEfficient = powerEfficientMode
+        lowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let snapshot = IOPSCopyPowerSourcesInfo().takeRetainedValue()
+        let newValue = IOPSGetProvidingPowerSourceType(snapshot).takeUnretainedValue() as String == kIOPSBatteryPowerValue
         if isOnBattery != newValue {
             isOnBattery = newValue
             if newValue {
@@ -741,9 +740,11 @@ final class AppState: ObservableObject {
             } else {
                 audioLog.info("running on AC power")
             }
-            // Metering interval and analyser quality depend on power source.
-            if isMetering { updateMetering() }
-            spectrum.setPowerEfficient(powerEfficientMode)
+        }
+        if wasEfficient != powerEfficientMode {
+            updateMetering()
+            spectrum.update(configuration: AppState.analyzerConfiguration(from: settings),
+                            powerEfficient: powerEfficientMode)
         }
     }
 
@@ -758,15 +759,16 @@ final class AppState: ObservableObject {
             engine.eq.update(settings.parameters)
         }
         if AppState.analyzerConfiguration(from: old) != AppState.analyzerConfiguration(from: settings) {
-            spectrum.update(configuration: AppState.analyzerConfiguration(from: settings))
+            spectrum.update(configuration: AppState.analyzerConfiguration(from: settings),
+                            powerEfficient: powerEfficientMode)
         }
-        // Power setting changes only take effect the next time metering starts/stops.
         if old.reduceQualityOnBattery != settings.reduceQualityOnBattery
             || old.meteringFramesPerSecond != settings.meteringFramesPerSecond {
             if isMetering {
                 updateMetering()
             }
-            spectrum.setPowerEfficient(powerEfficientMode)
+            spectrum.update(configuration: AppState.analyzerConfiguration(from: settings),
+                            powerEfficient: powerEfficientMode)
         }
         scheduleSave()
     }

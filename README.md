@@ -6,7 +6,22 @@ install.
 
 ![MIT licensed](https://img.shields.io/badge/license-MIT-blue)
 
+[Download SpectraEQ 1.5.3](https://github.com/keebz28/SpectraEQ/releases/download/v1.5.3/SpectraEQ-1.5.3.dmg)
+· macOS 14.2 or later · Apple silicon and Intel
+
 ---
+
+## What's new in 1.5.3
+
+- Correct battery detection and apply Low Power Mode changes while the app is running.
+- Update active meter timers immediately when power mode or metering rate changes.
+- Preserve custom analyser settings when switching power modes.
+
+The analyser now caps FFT size and resolution on battery without increasing settings that are
+already lower. Returning to normal power mode restores your selected settings, including custom
+window, tilt, and display range.
+
+[Release notes](https://github.com/keebz28/SpectraEQ/releases/tag/v1.5.3)
 
 ## What's new in 1.5.2
 
@@ -49,9 +64,12 @@ an input source.
 
 ## Install
 
-Download `SpectraEQ-1.5.2.dmg` from the
-[Releases page](https://github.com/keebz28/SpectraEQ/releases), open it and drag **SpectraEQ** to
+Download [SpectraEQ-1.5.3.dmg](https://github.com/keebz28/SpectraEQ/releases/download/v1.5.3/SpectraEQ-1.5.3.dmg),
+open it and drag **SpectraEQ** to
 **Applications**.
+
+**Upgrading:** Quit SpectraEQ from its menu bar first, replace the app in Applications, then reopen
+it. Your saved settings and user presets stay in Application Support.
 
 The build is signed ad-hoc rather than with a Developer ID, so Gatekeeper will not open it on the
 first double-click. Right-click the app and choose **Open**, then confirm — or clear the quarantine
@@ -82,14 +100,16 @@ launch without the window.
 
 ### Battery saving
 
-When running on battery (or in Low Power Mode), SpectraEQ automatically:
+With **Reduce analyser quality on battery** enabled, running on battery or in Low Power Mode:
 
-* Skips the EQ filter chain entirely while bypassed
-* Reduces metering from 20 Hz to 5 Hz
-* Cuts the analyser FFT from 4096 to 2048 and resolution from 1/12 to 1/6 octave
+* Caps metering at 5 Hz (normally 20 Hz).
+* Caps the analyser FFT at 2048 samples and resolution at 1/6 octave.
+* Preserves lower-cost settings and restores your selected analyser configuration when normal
+  power mode resumes.
 
-These defaults can be tuned or disabled in Settings > Audio Device via "Reduce analyser quality on
-battery".
+Power changes are checked every five seconds. Disable this behavior in Settings > Audio Device
+via **Reduce analyser quality on battery**. Bypassing skips the EQ filter chain on both AC and battery
+power.
 
 ### Bluetooth
 
@@ -169,14 +189,14 @@ Sources/SpectraEQCore/    DSP, profile parsing, analyser, themes — no Core Aud
 Sources/SpectraEQAudio/   Core Audio HAL access, shared by the app and the verifier
 Sources/SpectraEQ/        SwiftUI application
 Sources/SpectraEQVerify/  End-to-end verification CLI
-Tests/SpectraEQCoreTests/ 173 unit tests
+Tests/SpectraEQCoreTests/ Unit tests, including power-mode analyser regression coverage
 Resources/AutoEq.speqpack The bundled profile catalogue
 ```
 
 ### Tests and verification
 
 ```sh
-swift test --disable-xctest          # 173 unit tests
+swift test --disable-xctest          # Swift Testing unit tests
 build/SpectraEQ.app/Contents/MacOS/spectraeq-verify   # end-to-end checks
 build/SpectraEQ.app/Contents/MacOS/SpectraEQ --self-test /tmp   # window and background checks
 build/SpectraEQ.app/Contents/MacOS/SpectraEQ --self-test /tmp --controls   # drag and click the front panel

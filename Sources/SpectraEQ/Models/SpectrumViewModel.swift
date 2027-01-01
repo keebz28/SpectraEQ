@@ -28,7 +28,14 @@ final class SpectrumViewModel {
     var bandCount: Int { post.bandCount }
     var centerFrequencies: [Double] { post.centerFrequencies }
 
-    func update(configuration: SpectrumProcessor.Configuration) {
+    func update(configuration: SpectrumProcessor.Configuration, powerEfficient: Bool = false) {
+        var configuration = configuration
+        if powerEfficient {
+            configuration.fftSize = min(configuration.fftSize, 2048)
+            if configuration.resolution.bandsPerOctave > AnalyzerResolution.octaveSixth.bandsPerOctave {
+                configuration.resolution = .octaveSixth
+            }
+        }
         pre.update(configuration: configuration)
         post.update(configuration: configuration)
     }
@@ -36,15 +43,6 @@ final class SpectrumViewModel {
     func update(sampleRate: Double) {
         pre.update(sampleRate: sampleRate)
         post.update(sampleRate: sampleRate)
-    }
-
-    /// Reduces analyser load when running on battery: smaller FFT, coarser resolution, fewer
-    /// bands. Call whenever `powerEfficientMode` changes.
-    func setPowerEfficient(_ efficient: Bool) {
-        var config = SpectrumProcessor.Configuration()
-        config.fftSize = efficient ? 2048 : 4096
-        config.resolution = efficient ? .octaveSixth : .octaveTwelfth
-        update(configuration: config)
     }
 
     func clear() {
