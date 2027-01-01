@@ -225,6 +225,10 @@ struct AudioSettingsView: View {
                 ))
                 .toggleStyle(.checkbox)
                 .controlSize(.small)
+                Toggle("Reduce analyser quality on battery", isOn: $state.settings.reduceQualityOnBattery)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .help("Lowers FFT size and analyser resolution, and slows metering, when running on battery power.")
             }
         }
     }

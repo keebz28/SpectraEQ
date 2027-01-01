@@ -38,6 +38,15 @@ final class SpectrumViewModel {
         post.update(sampleRate: sampleRate)
     }
 
+    /// Reduces analyser load when running on battery: smaller FFT, coarser resolution, fewer
+    /// bands. Call whenever `powerEfficientMode` changes.
+    func setPowerEfficient(_ efficient: Bool) {
+        var config = SpectrumProcessor.Configuration()
+        config.fftSize = efficient ? 2048 : 4096
+        config.resolution = efficient ? .octaveSixth : .octaveTwelfth
+        update(configuration: config)
+    }
+
     func clear() {
         pre.clear()
         post.clear()

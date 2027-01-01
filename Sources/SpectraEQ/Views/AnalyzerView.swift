@@ -63,7 +63,7 @@ struct AnalyzerView: View {
             )
 
             ZStack {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.engineState.isRunning)) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.engineState.isRunning || state.settings.spectrumDisplayMode == .off || !state.isWindowVisible)) { timeline in
                     Canvas(opaque: false, rendersAsynchronously: false) { context, size in
                         let plot = PlotGeometry(size: size, rangeDB: state.settings.curveRangeDB)
                         state.spectrum.tick(at: timeline.date)

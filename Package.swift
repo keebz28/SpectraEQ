@@ -52,7 +52,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SpectraEQCoreTests",
-            dependencies: ["SpectraEQCore"],
+            dependencies: ["SpectraEQCore", "SpectraEQAudio"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

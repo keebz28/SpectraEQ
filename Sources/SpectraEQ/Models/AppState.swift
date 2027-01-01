@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Combine
 import Foundation
+import IOKit.ps
 import ServiceManagement
 import SpectraEQAudio
 import SpectraEQCore
@@ -40,6 +41,19 @@ final class AppState: ObservableObject {
     @Published private(set) var libraryProfileCount = 0
     @Published private(set) var catalogueProvenance: String?
     @Published private(set) var libraryWarnings: [String] = []
+
+    /// True when the Mac is running on battery power.
+    @Published private(set) var isOnBattery = false
+    /// True when the system is in Low Power Mode.
+    @Published private(set) var lowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    /// When true the analyser and meter run at reduced rates to save power.
+    var powerEfficientMode: Bool {
+        settings.reduceQualityOnBattery && (isOnBattery || lowPowerModeEnabled)
+    }
+
+    /// Retained by the run loop; kept as a property only so it can be invalidated in tests.
+    private var powerSourceTimer: Timer?
 
     /// Last user-facing message (import succeeded, export failed, …).
     @Published var statusMessage: String?
@@ -107,6 +121,7 @@ final class AppState: ObservableObject {
 
         refreshDevices()
         loadLibrary()
+        startPowerMonitoring()
 
         deviceObserver = AudioDeviceManager.Observer { [weak self] in
             Task { @MainActor in self?.scheduleHardwareChange() }
@@ -398,6 +413,7 @@ final class AppState: ObservableObject {
 
     private func handleEngineState(_ state: EngineState) {
         engineState = state
+        updateMetering()
         switch state {
         case .running:
             spectrum.update(sampleRate: engine.activeSampleRate)
@@ -643,11 +659,19 @@ final class AppState: ObservableObject {
     // MARK: Metering
 
     var isMetering: Bool { meterTimer != nil }
+    @Published private(set) var isWindowVisible = false
 
     /// Meters only matter while someone can see them.
     func setWindowVisible(_ visible: Bool) {
-        guard visible != isMetering else { return }
-        guard visible else {
+        guard visible != isWindowVisible else { return }
+        isWindowVisible = visible
+        updateMetering()
+    }
+
+    private func updateMetering() {
+        let shouldMeter = isWindowVisible && engineState.isRunning
+        guard shouldMeter != isMetering else { return }
+        guard shouldMeter else {
             meterTimer?.invalidate()
             meterTimer = nil
             return
@@ -655,12 +679,14 @@ final class AppState: ObservableObject {
         // Clear the engine's held peaks and the display so nothing from while hidden survives.
         _ = engine.eq.takeLevels()
         meter.levels = LevelSnapshot()
-        let timer = Timer(timeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
+        let interval = 1.0 / (powerEfficientMode ? min(settings.meteringFramesPerSecond, 5) : settings.meteringFramesPerSecond)
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let snapshot = self.engine.eq.takeLevels() else { return }
                 self.meter.levels = snapshot
             }
         }
+        timer.tolerance = powerEfficientMode ? 0.05 : 0.01
         RunLoop.main.add(timer, forMode: .common)
         meterTimer = timer
     }
@@ -681,6 +707,44 @@ final class AppState: ObservableObject {
             engine.eq.process(planar: &block, frames: 1_024, channels: 2)
         }
         engineState = .running
+        updateMetering()
+    }
+
+    // MARK: Power monitoring
+
+    private func startPowerMonitoring() {
+        // Poll the power source every few seconds; IOKit power source change notifications
+        // require a run loop source we'd rather not add to the main queue.
+        Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true, block: { [weak self] _ in
+            self?.updatePowerSource()
+        }).tolerance = 1.0
+        updatePowerSource()
+
+        // Low Power Mode can be toggled at any time by the user; poll it on the same timer
+        // rather than relying on a notification that may not be available in the CLT SDK.
+        powerSourceTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true, block: { [weak self] _ in
+            self?.lowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+        })
+        powerSourceTimer?.tolerance = 1.0
+    }
+
+    private func updatePowerSource() {
+        guard let snapshot = IOPSCopyPowerSourcesInfo().takeRetainedValue() as? [String: Any] else { return }
+        // Top-level keys are power source names (e.g. "AC Power", "Battery Power"); each maps to a
+        // property dictionary. A source is on AC when its IOPSACPowerValue is true.
+        let isOnACPower = snapshot.values.compactMap { $0 as? [String: Any] }.contains { ($0["IOPSACPowerValue"] as? Bool) == true }
+        let newValue = !isOnACPower
+        if isOnBattery != newValue {
+            isOnBattery = newValue
+            if newValue {
+                audioLog.info("running on battery power")
+            } else {
+                audioLog.info("running on AC power")
+            }
+            // Metering interval and analyser quality depend on power source.
+            if isMetering { updateMetering() }
+            spectrum.setPowerEfficient(powerEfficientMode)
+        }
     }
 
     // MARK: Settings plumbing
@@ -695,6 +759,14 @@ final class AppState: ObservableObject {
         }
         if AppState.analyzerConfiguration(from: old) != AppState.analyzerConfiguration(from: settings) {
             spectrum.update(configuration: AppState.analyzerConfiguration(from: settings))
+        }
+        // Power setting changes only take effect the next time metering starts/stops.
+        if old.reduceQualityOnBattery != settings.reduceQualityOnBattery
+            || old.meteringFramesPerSecond != settings.meteringFramesPerSecond {
+            if isMetering {
+                updateMetering()
+            }
+            spectrum.setPowerEfficient(powerEfficientMode)
         }
         scheduleSave()
     }

@@ -14,7 +14,7 @@ struct SpectraEQApp: App {
         } label: {
             MenuBarLabel(state: delegate.state)
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Open SpectraEQ Window") { delegate.showMainWindow() }
@@ -119,6 +119,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidMiniaturize(_ notification: Notification) { state.setWindowVisible(false) }
     func windowDidDeminiaturize(_ notification: Notification) { state.setWindowVisible(true) }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let window else { return }
+        state.setWindowVisible(window.occlusionState.contains(.visible) && !window.isMiniaturized)
+    }
 
     private func updateDockIcon() {
         guard window == nil else { return }

@@ -2,6 +2,72 @@ import CoreAudio
 import Foundation
 import SpectraEQCore
 
+enum ChannelVolumeBalance {
+    static func ratio(for values: [Float]) -> [Float]? {
+        guard values.count == 2, values.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
+              let maximum = values.max(), maximum > 0 else { return nil }
+        return values.map { $0 / maximum }
+    }
+
+    static func adjusted(to volume: Float, current: [Float], saved: [Float]?) -> [Float] {
+        let ratio = ratio(for: current) ?? saved.flatMap { savedRatio($0) }
+        return (ratio ?? Array(repeating: 1, count: current.count)).map { volume * $0 }
+    }
+
+    private static func savedRatio(_ saved: [Float]) -> [Float]? {
+        guard saved.count == 2 || saved.count == 4, let ratio = ratio(for: Array(saved.prefix(2))) else { return nil }
+        if saved.count == 4, self.ratio(for: Array(saved.suffix(2))) != ratio { return nil }
+        return ratio
+    }
+
+    static func write(
+        _ adjusted: [Float], restoring values: [Float], onRollback: (Bool) -> Void = { _ in },
+        using set: (Int, Float) throws -> Void
+    ) throws {
+        do {
+            for (index, value) in adjusted.enumerated() { try set(index, value) }
+        } catch {
+            var restored = true
+            for (index, value) in values.enumerated() {
+                do { try set(index, value) }
+                catch {
+                    restored = false
+                    audioLog.error("could not restore volume: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            onRollback(restored)
+            throw error
+        }
+    }
+
+    static func set(
+        _ volume: Float, current: [Float], saved: [Float]?,
+        write: (Int, Float) throws -> Void, save: ([Float]?) throws -> Void
+    ) throws {
+        let values = current.count == 2 ? adjusted(to: volume, current: current, saved: saved) : [volume]
+        let transaction = volume == 0 ? ratio(for: current) : nil
+        if let transaction {
+            do { try save(transaction) }
+            catch {
+                do { try save(saved) }
+                catch { audioLog.error("could not restore saved balance: \(error.localizedDescription, privacy: .public)") }
+                throw error
+            }
+        }
+        var restored = true
+        do {
+            try self.write(values, restoring: current, onRollback: { restored = $0 }, using: write)
+        } catch {
+            if transaction != nil && restored {
+                do { try save(saved) }
+                catch { audioLog.error("could not restore saved balance: \(error.localizedDescription, privacy: .public)") }
+            }
+            throw error
+        }
+        if current.count == 2 && volume > 0 && saved != nil { try save(nil) }
+    }
+}
+
 /// A hardware output device as presented in the UI.
 public struct AudioOutputDevice: Identifiable, Hashable {
     public var id: AudioObjectID
@@ -32,6 +98,16 @@ public struct AudioInputDevice: Identifiable, Hashable {
 /// All calls here are synchronous Core Audio HAL calls and must be made off the audio thread.
 public final class AudioDeviceManager {
 
+    private static let volumeLock = NSLock()
+
+    private static func balanceKey(for device: AudioObjectID) throws -> String {
+        let uid = try AudioObjectProperty.string(device, AudioObjectProperty.address(kAudioDevicePropertyDeviceUID))
+        guard !uid.isEmpty else {
+            throw CoreAudioError(status: kAudioHardwareBadDeviceError, operation: "read device identifier")
+        }
+        return "systemVolumeBalance.\(uid)"
+    }
+
     /// UID prefix used by the private aggregate devices SpectraEQ builds. Devices carrying it are
     /// hidden from the output picker so the app can never target its own render graph.
     public static let aggregateUIDPrefix = "com.spectraeq.aggregate."
@@ -44,6 +120,55 @@ public final class AudioDeviceManager {
             AudioObjectProperty.address(kAudioHardwarePropertyDefaultOutputDevice),
             defaultValue: AudioObjectID(kAudioObjectUnknown)
         )
+    }
+
+    private static func volumeAddresses(of device: AudioObjectID) -> [AudioObjectPropertyAddress] {
+        let addresses = (0...2).map {
+            AudioObjectProperty.address(kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeOutput, element: UInt32($0))
+        }
+        if AudioObjectProperty.isSettable(device, addresses[0]) { return [addresses[0]] }
+        return addresses.dropFirst().allSatisfy { AudioObjectProperty.isSettable(device, $0) }
+            ? Array(addresses.dropFirst()) : []
+    }
+
+    public static func volume(of device: AudioObjectID) -> Float? {
+        volumeLock.lock()
+        defer { volumeLock.unlock() }
+        let addresses = volumeAddresses(of: device)
+        guard !addresses.isEmpty else { return nil }
+        let values = addresses.compactMap { try? AudioObjectProperty.value(device, $0, defaultValue: Float(0)) }
+        guard values.count == addresses.count else { return nil }
+        if values.count == 2, values.contains(where: { $0 > 0 }), let key = try? balanceKey(for: device),
+           UserDefaults.standard.object(forKey: key) != nil {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        return values.max()
+    }
+
+    public static func setVolume(_ volume: Float, of device: AudioObjectID) throws {
+        volumeLock.lock()
+        defer { volumeLock.unlock() }
+        let addresses = volumeAddresses(of: device)
+        guard volume.isFinite, (0...1).contains(volume), !addresses.isEmpty else {
+            throw CoreAudioError(status: kAudioHardwareUnsupportedOperationError, operation: "system volume unavailable")
+        }
+        let values = try addresses.map { try AudioObjectProperty.value(device, $0, defaultValue: Float(0)) }
+        let key = addresses.count == 2 ? try balanceKey(for: device) : nil
+        let saved = key.flatMap { UserDefaults.standard.array(forKey: $0) as? [Float] }
+        try ChannelVolumeBalance.set(volume, current: values, saved: saved, write: { index, value in
+            try AudioObjectProperty.setValue(device, addresses[index], value)
+        }, save: { ratio in
+            guard let key else { return }
+            if let ratio { UserDefaults.standard.set(ratio, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+            guard UserDefaults.standard.synchronize() else {
+                throw CoreAudioError(status: kAudioHardwareUnspecifiedError, operation: "save output balance")
+            }
+        })
+        let mute = AudioObjectProperty.address(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput)
+        if volume > 0, AudioObjectProperty.isSettable(device, mute) {
+            try AudioObjectProperty.setValue(device, mute, UInt32(0))
+        }
     }
 
     /// Every device that can play audio, newest HAL ordering preserved.

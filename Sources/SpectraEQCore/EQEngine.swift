@@ -403,20 +403,29 @@ public final class EQEngine: @unchecked Sendable {
         monoSum(from: dryScratch, frames: frames, channels: channels, into: monoScratch)
         preFeed.write(monoScratch, count: frames)
 
-        // ---- Filtering -------------------------------------------------------------------
+        // When fully bypassed the filters still run but their output is discarded — skip them
+        // entirely to save power on battery. The post analyser is fed after the output stage,
+        // which passes the dry signal through unchanged.
         let fading = crossfade != crossfadeTarget
-        if fading {
-            altScratch.update(from: buffer, count: total)
-            runChain(&chainA, buffer: buffer, frames: frames, channels: channels)
-            runChain(&chainB, buffer: altScratch, frames: frames, channels: channels)
-            mixCrossfade(primary: buffer, secondary: altScratch, frames: frames, channels: channels)
-        } else {
-            if activeIsA {
+        let fullyBypassed = bypassMix.current >= 1.0 && !fading
+        if !fullyBypassed {
+            // ---- Filtering -------------------------------------------------------------------
+            if fading {
+                altScratch.update(from: buffer, count: total)
                 runChain(&chainA, buffer: buffer, frames: frames, channels: channels)
+                runChain(&chainB, buffer: altScratch, frames: frames, channels: channels)
+                mixCrossfade(primary: buffer, secondary: altScratch, frames: frames, channels: channels)
             } else {
-                runChain(&chainB, buffer: buffer, frames: frames, channels: channels)
+                if activeIsA {
+                    runChain(&chainA, buffer: buffer, frames: frames, channels: channels)
+                } else {
+                    runChain(&chainB, buffer: buffer, frames: frames, channels: channels)
+                }
             }
         }
+        // When fully bypassed, skip filter processing entirely. No audio passes through the
+        // filters, so their coefficients don't need updating. The next bypass-off triggers
+        // applyImmediately / configure(snap: true), which redesigns everything properly.
 
         // ---- Output stage ----------------------------------------------------------------
         applyGainBypassAndLimiter(buffer: buffer, frames: frames, channels: channels)

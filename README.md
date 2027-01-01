@@ -8,6 +8,20 @@ install.
 
 ---
 
+## What's new in 1.5.2
+
+| | |
+|---|---|
+| **Menu bar profile loader** | Search and apply any of the 8,850 AutoEq profiles directly from the menu bar icon — no need to open the window. |
+| **System volume slider** | Set output volume (1% steps) with a live percentage readout from the menu bar. |
+| **Output and input pickers** | Choose your output device and any input source to mix in, all from the menu bar. |
+| **Battery power savings** | Detects battery and Low Power Mode, then skips EQ processing when bypassed, cuts the metering rate, and reduces analyser FFT/resolution to extend runtime. |
+| **Active-band-only processing** | Disabled EQ bands no longer consume CPU cycles in the filter chain. |
+
+Full changelog: the "menu controls" self-test now verifies profile selection, balance, and output routing from the menu bar.
+
+---
+
 ## What it does
 
 | | |
@@ -35,8 +49,9 @@ an input source.
 
 ## Install
 
-Download `SpectraEQ-1.4.3.dmg` from the
-[Releases page](https://github.com/techto1cnet/SpectraEQ/releases), open it and drag **SpectraEQ** to **Applications**.
+Download `SpectraEQ-1.5.2.dmg` from the
+[Releases page](https://github.com/keebz28/SpectraEQ/releases), open it and drag **SpectraEQ** to
+**Applications**.
 
 The build is signed ad-hoc rather than with a Developer ID, so Gatekeeper will not open it on the
 first double-click. Right-click the app and choose **Open**, then confirm — or clear the quarantine
@@ -51,7 +66,8 @@ xattr -dr com.apple.quarantine /Applications/SpectraEQ.app
 1. Press **Start**. The badge turns on and system audio begins flowing through the equaliser.
 2. Drag the numbered handles on the curve to set frequency and gain, or type exact values in the
    band inspector. Q is set per band in the inspector.
-3. Choose a headphone profile from the browser — type a model name to search all 8,850.
+3. Choose a headphone profile from the browser — type a model name to search all 8,850. Profiles
+   can also be loaded straight from the menu bar icon.
 4. **Bypass** (⌘B) compares processed against unprocessed without stopping the engine.
 
 Quitting SpectraEQ removes the tap and returns audio to its normal path. If the app is force-quit
@@ -60,8 +76,20 @@ or crashes, the tap dies with the process and audio returns by itself.
 ### Running in the background
 
 Closing the window leaves the equaliser running behind its menu bar icon, which has start/stop,
-bypass, presets, output and input selection, and **Quit**. The yellow button minimises to the Dock as
-usual. Settings has options to keep the Dock icon, open at login, and launch without the window.
+bypass, presets, output and input selection, system volume, balance, and **Quit**. The yellow button
+minimises to the Dock as usual. Settings has options to keep the Dock icon, open at login, and
+launch without the window.
+
+### Battery saving
+
+When running on battery (or in Low Power Mode), SpectraEQ automatically:
+
+* Skips the EQ filter chain entirely while bypassed
+* Reduces metering from 20 Hz to 5 Hz
+* Cuts the analyser FFT from 4096 to 2048 and resolution from 1/12 to 1/6 octave
+
+These defaults can be tuned or disabled in Settings > Audio Device via "Reduce analyser quality on
+battery".
 
 ### Bluetooth
 
@@ -90,21 +118,21 @@ usual. Settings has options to keep the Dock icon, open at login, and launch wit
 
 ```
    all other processes
-            │
-            ▼
-   ┌──────────────────┐   muted-when-tapped
-   │  Core Audio tap  │───────────────────────► (dry path silenced)
-   └────────┬─────────┘
-            │ 32-bit float, stereo
-            ▼
-   ┌──────────────────┐
-   │  private         │   IOProc
-   │  aggregate       │──────────► de-interleave ──► 10× biquad ──► preamp
-   │  device          │                                            + boost
-   └────────┬─────────┘                                            + limiter
-            │                                                          │
-            ▼                                                          ▼
-     output hardware ◄──────────── interleave ◄────────────────────────┘
+             │
+             ▼
+┌──────────────────┐   muted-when-tapped
+│  Core Audio tap  │───────────────────────► (dry path silenced)
+└────────┬─────────┘
+         │ 32-bit float, stereo
+         ▼
+┌──────────────────┐
+│  private         │   IOProc
+│  aggregate       │──────────► de-interleave ──► 10× biquad ──► preamp
+│  device          │                                            + boost
+└────────┬─────────┘                                            + limiter
+         │                                                          │
+         ▼                                                          ▼
+   output hardware ◄──────────── interleave ◄────────────────────────┘
 ```
 
 * The tap is **private** and **global**, excluding SpectraEQ's own process so the render path cannot
@@ -141,17 +169,18 @@ Sources/SpectraEQCore/    DSP, profile parsing, analyser, themes — no Core Aud
 Sources/SpectraEQAudio/   Core Audio HAL access, shared by the app and the verifier
 Sources/SpectraEQ/        SwiftUI application
 Sources/SpectraEQVerify/  End-to-end verification CLI
-Tests/SpectraEQCoreTests/ 159 unit tests
+Tests/SpectraEQCoreTests/ 173 unit tests
 Resources/AutoEq.speqpack The bundled profile catalogue
 ```
 
 ### Tests and verification
 
 ```sh
-swift test --disable-xctest          # 159 unit tests
+swift test --disable-xctest          # 173 unit tests
 build/SpectraEQ.app/Contents/MacOS/spectraeq-verify   # end-to-end checks
 build/SpectraEQ.app/Contents/MacOS/SpectraEQ --self-test /tmp   # window and background checks
 build/SpectraEQ.app/Contents/MacOS/SpectraEQ --self-test /tmp --controls   # drag and click the front panel
+build/SpectraEQ.app/Contents/MacOS/SpectraEQ --self-test /tmp --menu-controls   # menu bar controls
 ```
 
 `spectraeq-verify` measures what the shipped build actually does rather than asserting on internals:

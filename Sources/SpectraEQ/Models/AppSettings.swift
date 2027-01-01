@@ -49,6 +49,11 @@ struct AppSettings: Codable, Equatable {
     var hideDockIconInBackground: Bool = true
     var openWindowOnLaunch: Bool = true
 
+    /// Reduce analyser resolution and metering rate when running on battery power.
+    var reduceQualityOnBattery: Bool = true
+    /// Metering updates per second; lowered automatically on battery.
+    var meteringFramesPerSecond: Double = 20
+
     var theme: Theme { Theme.theme(withID: themeID) }
 
     /// Whether the selected input source is held exclusively.
@@ -119,6 +124,8 @@ struct AppSettings: Codable, Equatable {
         exclusiveInputUIDs = decode(.exclusiveInputUIDs, defaults.exclusiveInputUIDs)
         hideDockIconInBackground = decode(.hideDockIconInBackground, defaults.hideDockIconInBackground)
         openWindowOnLaunch = decode(.openWindowOnLaunch, defaults.openWindowOnLaunch)
+        reduceQualityOnBattery = decode(.reduceQualityOnBattery, defaults.reduceQualityOnBattery)
+        meteringFramesPerSecond = decode(.meteringFramesPerSecond, defaults.meteringFramesPerSecond)
 
         // Repair values that would break the analyser.
         if analyzerCeilingDB <= analyzerFloorDB {
